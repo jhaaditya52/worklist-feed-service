@@ -1,0 +1,92 @@
+{
+ "snapshot_date": "2026-12-23",
+ "page": 1,
+ "total_pages": 1,
+ "data": [
+  {
+   "member_id": "DEMO-M-001",
+   "first_name": "Demo",
+   "last_name": "Person1",
+   "birth_year": 1961,
+   "preferred_language": "en",
+   "phone": "(555) 010-0001",
+   "care_manager": "Demo CM",
+   "risk_tier": 4,
+   "open_gaps": [
+    "GSD",
+    "EED"
+   ],
+   "last_contact_at": null,
+   "last_contact_outcome": null,
+   "contact_prefs": {
+    "do_not_contact": false,
+    "phone": true,
+    "sms": false
+   },
+   "enrollment_status": "active"
+  },
+  {
+   "member_id": "DEMO-M-002",
+   "first_name": "Demo",
+   "last_name": "Person2",
+   "birth_year": 1962,
+   "preferred_language": "en",
+   "phone": "(555) 010-0002",
+   "care_manager": "Demo CM",
+   "risk_tier": 2,
+   "open_gaps": [
+    "GSD"
+   ],
+   "last_contact_at": null,
+   "last_contact_outcome": null,
+   "contact_prefs": {
+    "do_not_contact": false,
+    "phone": true,
+    "sms": false
+   },
+   "enrollment_status": "active"
+  },
+  {
+   "member_id": "DEMO-M-003",
+   "first_name": "Demo",
+   "last_name": "Person3",
+   "birth_year": 1963,
+   "preferred_language": "en",
+   "phone": "N/A",
+   "care_manager": "Demo CM",
+   "risk_tier": 2,
+   "open_gaps": [
+    "GSD"
+   ],
+   "last_contact_at": null,
+   "last_contact_outcome": null,
+   "contact_prefs": {
+    "do_not_contact": false,
+    "phone": true,
+    "sms": false
+   },
+   "enrollment_status": "active"
+  },
+  {
+   "member_id": "DEMO-M-004",
+   "first_name": "Demo",
+   "last_name": "Person4",
+   "birth_year": 1964,
+   "preferred_language": "en",
+   "phone": "(555) 010-0004",
+   "care_manager": "Demo CM",
+   "risk_tier": 2,
+   "open_gaps": [
+    "GSD"
+   ],
+   "last_contact_at": null,
+   "last_contact_outcome": null,
+   "contact_prefs": {
+    "do_not_contact": true,
+    "phone": false,
+    "sms": false
+   },
+   "enrollment_status": "active"
+  }
+ ]
+}

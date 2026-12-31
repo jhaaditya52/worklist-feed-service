@@ -5,6 +5,7 @@ from datetime import date, datetime, timedelta, timezone
 
 MEASURES = ("GSD", "EED")
 ENROLLMENT = ("active", "pending", "deceased")
+TEXT_FIELDS = ("first_name", "last_name", "preferred_language", "care_manager", "phone", "last_contact_outcome")
 SHARED_NUMBER_WARNING = "Shared number: confirm who you're speaking to before discussing health details"
 
 
@@ -26,8 +27,14 @@ def member_problem(row):
     gaps = row.get("open_gaps")
     if not isinstance(gaps, list) or not all(isinstance(g, str) for g in gaps):
         return "open_gaps is not a list"
-    if type(row.get("risk_tier")) is not int:
-        return "risk_tier is not a number"
+    if type(row.get("risk_tier")) is not int or not 0 <= row["risk_tier"] <= 100:
+        return "risk_tier is not a number from 0 to 100"
+    birth_year = row.get("birth_year")
+    if birth_year is not None and (type(birth_year) is not int or not 1900 <= birth_year <= 2100):
+        return "birth_year is not a year"
+    for field in TEXT_FIELDS:
+        if row.get(field) is not None and not isinstance(row[field], str):
+            return f"{field} is not text"
     if row.get("last_contact_at") is not None:
         try:
             when = datetime.fromisoformat(row["last_contact_at"])

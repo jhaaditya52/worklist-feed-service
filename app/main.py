@@ -110,9 +110,24 @@ def read_json(upload):
     if len(body) > MAX_FILE_BYTES:
         raise HTTPException(413, "file too large")
     try:
-        return json.loads(body)
-    except ValueError:
+        data = json.loads(body, parse_constant=reject_constant)
+        if has_null(data):
+            raise HTTPException(422, "a file contains a null character, which cannot be stored")
+        return data
+    except (ValueError, RecursionError):
         raise HTTPException(422, "a file is not valid JSON") from None
+
+
+def reject_constant(name):
+    raise ValueError(name)  # NaN and Infinity are not JSON, and Postgres refuses them
+
+
+def has_null(value):
+    if isinstance(value, str):
+        return "\x00" in value
+    if isinstance(value, dict):
+        return any(has_null(k) or has_null(v) for k, v in value.items())
+    return isinstance(value, list) and any(map(has_null, value))
 
 
 @app.post("/v1/imports")

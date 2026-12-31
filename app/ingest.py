@@ -21,10 +21,12 @@ def check_pages(pages, today):
     """All pages of one snapshot must be present. A page sent twice is harmless."""
     if not all(isinstance(p, dict) and isinstance(p.get("data"), list) and type(p.get("page")) is int for p in pages):
         raise BadImport("a member file is not an export page")
-    if len({(p.get("snapshot_date"), p.get("total_pages")) for p in pages}) != 1:
+    if len({repr((p.get("snapshot_date"), p.get("total_pages"))) for p in pages}) != 1:
         raise BadImport("pages come from different exports")
     total = pages[0].get("total_pages")
-    if type(total) is not int or {p["page"] for p in pages} != set(range(1, total + 1)):
+    numbers = {p["page"] for p in pages}
+    # Compare counts first: building every number up to a huge total_pages would exhaust memory.
+    if type(total) is not int or len(numbers) != total or numbers != set(range(1, total + 1)):
         raise BadImport("one or more pages are missing")
     try:
         snapshot = date.fromisoformat(pages[0]["snapshot_date"])
@@ -82,10 +84,18 @@ def run(conn, tenant, pages, claims_file):
 
 
 def current_rows(conn, tenant, source):
-    """Newest version of each record. An older export loaded later never wins."""
+    """Newest version of each record. An older export loaded later never wins.
+
+    Two member rows with the same date: the one that forbids more contact wins.
+    """
     return conn.execute(
         """SELECT DISTINCT ON (record_id) record_id, data FROM source_records
-           WHERE tenant_id = %s AND source = %s ORDER BY record_id, event_date DESC, content_hash DESC""",
+           WHERE tenant_id = %s AND source = %s
+           ORDER BY record_id, event_date DESC,
+                    coalesce(data->'contact_prefs'->>'do_not_contact' = 'true', false) DESC,
+                    coalesce(data->>'enrollment_status' = 'deceased', false) DESC,
+                    coalesce(data->'contact_prefs'->>'phone' = 'false', false) DESC,
+                    content_hash DESC""",
         (tenant, source)).fetchall()
 
 

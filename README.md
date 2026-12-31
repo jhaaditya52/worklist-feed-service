@@ -38,6 +38,7 @@ export DATABASE_URL=postgresql://localhost/worklist
 export KEY_HASHES="$(grep '^KEY_HASHES=' private/keys.env | cut -d= -f2-)"
 uvicorn app.main:app
 pytest                               # wipes worklist_test; refuses non-local databases
+pytest --cov=app --cov-branch        # with coverage (99% at the last run)
 ```
 
 ### Load the demo data
@@ -69,7 +70,7 @@ Settings: `RECENT_DAYS_REACHED` (7), `RECENT_DAYS_ATTEMPT` (1).
 ## How it decides
 
 - **Keys:** a key belongs to one tenant and one role. Callers never name the tenant. Only key hashes are stored.
-- **Idempotency:** rows are keyed by tenant, source, record ID and content hash. An older export never overrides a newer one. An import is one transaction and needs every page.
+- **Idempotency:** rows are keyed by tenant, source, record ID and content hash. An older export never overrides a newer one; between two rows with the same date, the one that forbids more contact wins. An import is one transaction and needs every page.
 - **Gaps:** the export's open gaps, minus claims marked `closes_gap` for that measure in the measure year.
 - **Never listed:** deceased, do not contact, opted out, pending, or a newest row that was rejected.
 - **find_contact:** the number on file got `wrong_number`, or cannot be dialled. A new number returns the member.
@@ -107,7 +108,8 @@ Settings: `RECENT_DAYS_REACHED` (7), `RECENT_DAYS_ATTEMPT` (1).
 - Any care manager key sees its whole tenant.
 - The API cannot list care manager names; you need one from the export.
 - A rejected row without a member ID cannot hold anyone back.
-- A null character in an uploaded row fails the whole import.
+- A file with a null character or NaN is refused whole.
+- The upload is read before the key is checked, so the 5 MB limit is not enforced early.
 - Members missing from a newer export are kept, not removed.
 - `today` is a stored date; nothing advances it for gaps.
 

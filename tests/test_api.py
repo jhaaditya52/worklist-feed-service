@@ -297,3 +297,64 @@ def test_a_null_character_is_bad_input_not_an_outage(client):
     upload(client, [member("TEST-01")])
     assert log_call(client, "a\x00b", "reached").status_code == 422
     assert client.post("/v1/members/lookup", json={"member_id": "a\x00b"}, headers=bearer("cm")).status_code == 422
+
+
+@pytest.mark.parametrize("stricter, status", [
+    ({"contact_prefs": {"do_not_contact": True, "phone": True}}, "do_not_contact"),
+    ({"contact_prefs": {"do_not_contact": False, "phone": False}}, "no_phone_consent"),
+    ({"enrollment_status": "deceased"}, "deceased"),
+])
+def test_two_rows_with_the_same_date_the_stricter_one_wins(client, stricter, status):
+    # Several pairs, so that a winner picked by content hash cannot pass by luck.
+    ids_used = [f"TEST-{n:02d}" for n in range(1, 9)]
+    upload(client, [member(i) for i in ids_used] + [member(i, **stricter) for i in ids_used])
+    listed = client.get("/v1/members", params={"care_manager": "CM One"}, headers=bearer("cm")).json()["items"]
+    assert {i["status"] for i in listed} == {status}
+
+
+def test_one_odd_row_is_quarantined_and_does_not_break_reads(client):
+    bad = member("TEST-02", phone=5550100002, last_contact_outcome=["reached"])
+    counts = upload(client, [member("TEST-01"), bad]).json()
+    assert counts["quarantined"] == 1
+    assert ids(client) == ["TEST-01"]
+
+
+def raw_upload(client, members_text, claims_text='{"data": []}'):
+    files = [("members", ("p.json", io.BytesIO(members_text.encode()))),
+             ("claims", ("c.json", io.BytesIO(claims_text.encode())))]
+    return client.post("/v1/imports", files=files, headers=bearer("op"))
+
+
+@pytest.mark.parametrize("text, status", [
+    ("{", 422),
+    ('{"page": 1, "total_pages": 1, "snapshot_date": "2026-12-23", "data": [], "x": NaN}', 422),
+    ('{"page": 1, "total_pages": 1, "snapshot_date": "2026-12-23", "data": [{"x": "\\u0000"}]}', 422),
+    ("[" * 100_000, 422),
+    (" " * (main.MAX_FILE_BYTES + 1), 413),
+])
+def test_unusable_files_are_refused_without_a_server_error(client, text, status):
+    assert raw_upload(client, text).status_code == status
+    assert rows("SELECT count(*) FROM source_records") == [(0,)]
+
+
+def test_claims_file_that_is_not_an_export_saves_nothing(client):
+    page = json.dumps({"page": 1, "total_pages": 1, "snapshot_date": "2026-12-23", "data": [member("TEST-01")]})
+    assert raw_upload(client, page, "[]").status_code == 422
+    assert rows("SELECT count(*) FROM golden_members") == [(0,)]
+
+
+def test_status_before_any_import_and_bad_paging(client):
+    assert client.get("/status").json() == {"last_run": None}
+    for params in ({"limit": 0}, {"limit": 201}, {"offset": -1}):
+        response = client.get("/v1/members", params={"care_manager": "CM One"} | params, headers=bearer("cm"))
+        assert response.status_code == 422
+    response = client.get("/v1/worklist", params={"care_manager": "CM One", "list": "x"}, headers=bearer("cm"))
+    assert response.status_code == 422
+
+
+def test_app_still_starts_when_the_database_is_down(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", "postgresql://127.0.0.1:1/none")
+    monkeypatch.setattr(main, "_ready", False)
+    with TestClient(main.app) as down:
+        assert down.get("/healthz").status_code == 200
+        assert down.get("/status").status_code == 503

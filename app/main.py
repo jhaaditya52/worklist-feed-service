@@ -1,28 +1,165 @@
+import json
 import logging
-import os
+import sys
+import time
+from contextlib import asynccontextmanager
 
-import psycopg
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
+from psycopg.types.json import Jsonb
 
-app = FastAPI(title="Worklist feed")
-log = logging.getLogger("uvicorn.error")
+from app import auth, db, ingest, rules, worklist
+
+MAX_FILE_BYTES = 5_000_000
+
+log = logging.getLogger("worklist")
+log.setLevel(logging.INFO)
+handler = logging.StreamHandler(sys.stdout)
+handler.setFormatter(logging.Formatter("%(message)s"))
+log.addHandler(handler)
+logging.getLogger("uvicorn.access").disabled = True  # it prints query strings
 
 
-@app.get("/health")
-def health():
-    """The host calls this to check the service is alive. No member data here."""
+def log_event(**fields):
+    """One JSON line. Never pass member data: no IDs, names, phones or error messages."""
+    log.info(json.dumps(fields))
+
+
+_ready = False
+
+
+def ensure_setup():
+    global _ready
+    if not _ready:
+        db.setup()
+        _ready = True
+
+
+@asynccontextmanager
+async def lifespan(app):
+    try:
+        ensure_setup()
+    except Exception as exc:
+        log_event(event="setup_failed", error=type(exc).__name__)
+    yield
+
+
+app = FastAPI(title="Worklist feed", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def request_log(request: Request, call_next):
+    started = time.perf_counter()
+    try:
+        response = await call_next(request)
+    except Exception as exc:  # for example the database is down, or the audit write failed
+        log_event(event="error", error=type(exc).__name__)
+        response = JSONResponse({"detail": "service unavailable"}, status_code=503)
+    route = request.scope.get("route")
+    log_event(event="request", method=request.method, path=getattr(route, "path", "unmatched"),
+              status=response.status_code, ms=round((time.perf_counter() - started) * 1000),
+              tenant=getattr(request.state, "tenant", None))
+    return response
+
+
+@app.get("/health", include_in_schema=False)  # old name, until the host's health check is moved
+@app.get("/healthz")
+def healthz():
+    """Is the app running? No database, no member data."""
     return {"status": "ok"}
 
 
-@app.get("/ready")
-def ready():
-    """Can we reach the database? Error details stay out of the response."""
+@app.get("/ready", include_in_schema=False)
+@app.get("/readyz")
+def readyz():
+    """Can we reach the database and are the tables there?"""
     try:
-        with psycopg.connect(os.environ["DATABASE_URL"], connect_timeout=3) as conn:
-            conn.execute("SELECT 1")
+        ensure_setup()
+        with db.connect() as conn:
+            conn.execute("SELECT 1 FROM tenants")
     except Exception as exc:
-        # Log the error type only: the message can contain the host or user name.
-        log.error("readiness check failed: %s", type(exc).__name__)
+        log_event(event="readiness_failed", error=type(exc).__name__)
         return JSONResponse({"status": "unavailable"}, status_code=503)
     return {"status": "ready"}
+
+
+def read_json(upload):
+    body = upload.file.read(MAX_FILE_BYTES + 1)
+    if len(body) > MAX_FILE_BYTES:
+        raise HTTPException(413, "file too large")
+    try:
+        return json.loads(body)
+    except ValueError:
+        raise HTTPException(422, "a file is not valid JSON") from None
+
+
+@app.post("/v1/imports")
+def import_files(members: list[UploadFile], claims: UploadFile, who=Depends(auth.require("operator"))):
+    pages, claims_file, tenant = [read_json(f) for f in members], read_json(claims), who["tenant_id"]
+    try:
+        with db.connect() as conn:
+            counts = ingest.run(conn, tenant, pages, claims_file)
+            conn.execute("INSERT INTO ingest_runs (tenant_id, status, detail) VALUES (%s, 'succeeded', %s)",
+                         (tenant, Jsonb(counts)))
+            conn.execute("INSERT INTO audit_log (tenant_id, user_id, action) VALUES (%s, %s, 'import')",
+                         (tenant, who["user_id"]))
+    except ingest.BadImport as exc:
+        with db.connect() as conn:
+            conn.execute("INSERT INTO ingest_runs (tenant_id, status, detail) VALUES (%s, 'failed', %s)",
+                         (tenant, Jsonb({"reason": str(exc)})))
+        raise HTTPException(422, f"nothing was saved: {exc}") from None
+    log_event(event="import", tenant=tenant, **counts)
+    return counts
+
+
+def audit(conn, who, action, member_ids):
+    """Written in the same transaction as the read. If it fails, no data is returned."""
+    with conn.cursor() as cursor:
+        cursor.executemany("INSERT INTO audit_log (tenant_id, user_id, action, member_id) VALUES (%s, %s, %s, %s)",
+                           [(who["tenant_id"], who["user_id"], action, m) for m in member_ids])
+
+
+@app.get("/v1/worklist")
+def get_worklist(care_manager: str, list: str = "call", limit: int = 50,
+                 who=Depends(auth.require("care_manager", "agent"))):
+    if list not in ("call", "find_contact") or not 1 <= limit <= 200:
+        raise HTTPException(422, "list must be call or find_contact, limit 1 to 200")
+    with db.connect() as conn:
+        entries = [e for e in worklist.build(conn, who["tenant_id"])
+                   if e["list"] == list and e["member"]["care_manager"] == care_manager]
+        items = [{"rank": rank, "member_id": e["member"]["member_id"], "open_gaps": e["gaps"],
+                  "risk_tier": e["member"]["risk_tier"], "reason": rules_reason(e), "warnings": e["warnings"]}
+                 for rank, e in enumerate(entries[:limit], start=1)]
+        audit(conn, who, f"worklist:{list}", [i["member_id"] for i in items])
+        last = conn.execute("SELECT max(at) AS at FROM ingest_runs WHERE tenant_id = %s AND status = 'succeeded'",
+                            (who["tenant_id"],)).fetchone()["at"]
+    return {"loaded_at": last, "total": len(entries), "items": items}
+
+
+def rules_reason(entry):
+    text = rules.explain(entry["member"], entry["gaps"])
+    return f"{text}; {entry['why'].replace('_', ' ')}" if entry["list"] == "find_contact" else text
+
+
+class Lookup(BaseModel):
+    member_id: str
+
+
+@app.post("/v1/members/lookup")
+def lookup(body: Lookup, who=Depends(auth.require("care_manager", "agent"))):
+    """A POST, so the member ID never appears in a URL."""
+    with db.connect() as conn:
+        entry = next((e for e in worklist.build(conn, who["tenant_id"])
+                      if e["member"]["member_id"] == body.member_id), None)
+        if not entry:
+            raise HTTPException(404, "not found")  # also for another tenant's member
+        member = entry["member"]
+        result = {"member_id": member["member_id"], "care_manager": member["care_manager"],
+                  "open_gaps": entry["gaps"], "list": entry["list"], "status": entry["why"],
+                  "risk_tier": member["risk_tier"], "warnings": entry["warnings"]}
+        # Contact details only for a care manager, and only for someone who may be contacted.
+        if who["role"] == "care_manager" and entry["list"] != "excluded":
+            result["contact"] = {k: member[k] for k in ("first_name", "last_name", "preferred_language", "phone")}
+        audit(conn, who, "lookup", [member["member_id"]])
+    return result

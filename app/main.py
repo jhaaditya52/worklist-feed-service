@@ -15,6 +15,7 @@ from psycopg.types.json import Jsonb
 from app import auth, db, ingest, pages as site, rules, worklist
 
 MAX_FILE_BYTES = 5_000_000
+TODAYS_LIMIT = 20
 
 log = logging.getLogger("worklist")
 log.setLevel(logging.INFO)
@@ -191,7 +192,7 @@ def todays_20(care_manager: str, as_of: date | None = None,
         day = as_of or dates["today"]
         if day < dates["today"]:
             raise HTTPException(422, "as_of cannot be before the snapshot date")
-        chosen = worklist.todays(worklist.build(conn, who["tenant_id"], day), care_manager)
+        chosen = worklist.todays(worklist.build(conn, who["tenant_id"], day), care_manager, TODAYS_LIMIT)
         items = []
         for rank, e in enumerate(chosen, start=1):
             score = rules.priority_score(e["member"], e["gaps"])
@@ -199,7 +200,8 @@ def todays_20(care_manager: str, as_of: date | None = None,
                           "risk_tier": e["member"]["risk_tier"], "score": score + e["boost"],
                           "deadline_boost": e["boost"], "reason": rules_reason(e), "warnings": e["warnings"]})
         audit(conn, who, "todays_20", [i["member_id"] for i in items])
-    return {"as_of": day, "days_left_in_measure_year": (dates["measure_year_end"] - day).days, "items": items}
+    return {"as_of": day, "days_left_in_measure_year": (dates["measure_year_end"] - day).days,
+            "limit": TODAYS_LIMIT, "returned": len(items), "items": items}
 
 
 @app.get("/v1/members")

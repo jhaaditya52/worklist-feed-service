@@ -85,14 +85,18 @@ GitHub Actions runs the tests and builds the Docker image on every push.
 
 ## Today's 20
 
-Twenty per care manager, from the call list only, with the same exclusions and claim closure. Score is 1000 per open gap plus risk tier. When fewer than 30 days remain in the measure year (ends 31 Dec 2026, confirmed by Tomas), each open gap adds 1000 more. Recently contacted members still rank last.
+Twenty per care manager, from the call list only, with the same exclusions and claim closure. Score is 1000 per open gap plus risk tier. When fewer than 30 days remain in the measure year (ends 31 Dec 2026), each open gap adds 1000 more. Recently contacted members still rank last.
 
 Because gaps already outrank risk tier, the boost raises scores but does not change today's order. `as_of` previews the boost and recency for a later date; gaps and claims stay at the snapshot date. To roll back, revert the commit: there is no database change.
 
+## Confirmed by Tomas
+
+- The measure year ends 31 Dec 2026.
+- Today's 20 is per care manager, and short lists are fine.
+
 ## Assumptions to confirm
 
-- Tomas had heard there were about 8 weeks left in the measure year and is checking the date. Until then:
-- Today is 29 Dec 2026 and the measure year ends 31 Dec 2026. For recency only, the later of 29 Dec and the current date is used, because logged calls carry the real time.
+- Today is 29 Dec 2026. For recency only, the later of 29 Dec and the current date is used, because logged calls carry the real time.
 - Risk tier 4 is the highest. Adding risk tier to the order is our choice.
 - `A1C-LAB` claims do not close GSD: they have no result value and are marked informational.
 - Pending members wait until active.
@@ -117,7 +121,7 @@ Because gaps already outrank risk tier, the boost raises scores but does not cha
 - Not load-tested. Every worklist request rebuilds the tenant's lists in memory.
 - No way to undo a mistaken opt-out.
 - The shared-number warning appears on 45 of 77 calls, so it may be ignored.
-- Any care manager key sees its whole tenant.
+- Any care manager key sees its whole tenant, including another manager's Today's 20.
 - The API cannot list care manager names; you need one from the export.
 - A rejected row without a member ID cannot hold anyone back.
 - A file with a null character or NaN is refused whole.
@@ -144,4 +148,4 @@ Cross-checking caught real problems:
 - A recency rule suggested in review never expired for logged calls.
 - A final code scan found that a do-not-contact row could lose to another row with the same date.
 
-All four were fixed. Checks: 83 automated tests, a repeat import, cross-tenant requests, and a Git history search for member data and keys.
+All four were fixed. Checks: 92 automated tests, a repeat import, cross-tenant requests, and a Git history search for member data and keys.

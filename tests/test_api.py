@@ -375,7 +375,7 @@ def test_todays_20_takes_the_first_20_with_the_same_exclusions(client):
 
     body = top(client).json()
     assert [i["member_id"] for i in body["items"]] == [i["member_id"] for i in before][:20]
-    assert len(body["items"]) == 20 and body["days_left_in_measure_year"] == 2
+    assert (len(body["items"]), body["returned"], body["limit"]) == (20, 20, 20) and body["days_left_in_measure_year"] == 2
     assert not {"TEST-30", "TEST-31", "TEST-32", "TEST-33", "TEST-34"} & {i["member_id"] for i in body["items"]}
     assert all(i["deadline_boost"] == 1000 for i in body["items"])
     assert worklist(client) == before
@@ -392,3 +392,15 @@ def test_todays_20_preview_date_roles_and_tenants(client):
     assert top(client, key="agent").status_code == 200
     assert top(client, key="op").status_code == 403
     assert top(client, key="other").json()["items"] == []
+
+
+def test_todays_20_returns_fewer_rather_than_padding_the_list(client):
+    upload(client, [member("TEST-01"), member("TEST-02", enrollment_status="deceased"),
+                    member("TEST-03", contact_prefs={"do_not_contact": True, "phone": True}),
+                    member("TEST-04", phone="N/A"), member("TEST-05", open_gaps=[])])
+    log_call(client, "TEST-01", "voicemail")  # recently contacted still counts as callable
+    body = top(client).json()
+    assert [i["member_id"] for i in body["items"]] == ["TEST-01"]
+    assert (body["returned"], body["limit"]) == (1, 20)
+    log_call(client, "TEST-01", "opted_out", key="request-0002")
+    assert top(client).json()["returned"] == 0

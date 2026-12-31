@@ -1,0 +1,25 @@
+"""The one public web page. Static text: no member data can reach it."""
+
+HOME = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Magnolia Bay worklist feed</title>
+<style>body{font-family:system-ui,sans-serif;max-width:40rem;margin:2rem auto;padding:0 1rem;line-height:1.5}
+pre{background:#f3f3f3;padding:.75rem;overflow-x:auto}</style></head><body>
+<h1>Worklist feed</h1>
+<p>Loads a health plan's member export and recent claims, keeps one record per member, and gives care managers
+a ranked list of who to call about open care gaps. All data is synthetic.</p>
+<ul>
+<li><a href="/healthz">/healthz</a>: is the app running?</li>
+<li><a href="/readyz">/readyz</a>: can it reach the database?</li>
+<li><a href="/status">/status</a>: totals from the last import</li>
+<li><a href="/docs">/docs</a>: try the API in the browser</li>
+</ul>
+<h2>Using an API key</h2>
+<p>Member data needs a key. A key belongs to one plan and one role. In <a href="/docs">/docs</a>,
+choose <b>Authorize</b> and paste the key. From a terminal:</p>
+<pre>curl -H "Authorization: Bearer YOUR_KEY" \\
+  -G --data-urlencode "care_manager=NAME" BASE_URL/v1/worklist</pre>
+<p>To look up one member, POST <code>{"member_id": "..."}</code> to <code>/v1/members/lookup</code>,
+so the ID never appears in a URL.</p>
+</body></html>
+"""

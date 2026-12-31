@@ -6,7 +6,8 @@ import secrets
 
 USERS = [("magnolia-bay", "ops", "operator"), ("magnolia-bay", "care-manager", "care_manager"),
          ("magnolia-bay", "agent", "agent"), ("demo-tenant", "demo-care-manager", "care_manager"),
-         ("demo-tenant", "demo-ops", "operator")]
+         ("demo-tenant", "demo-ops", "operator"),
+         ("magnolia-bay", "reviewer-magnolia", "care_manager"), ("demo-tenant", "reviewer-demo", "care_manager")]
 
 path = pathlib.Path(__file__).resolve().parent.parent / "private" / "keys.env"
 if path.exists():

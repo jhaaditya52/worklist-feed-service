@@ -5,11 +5,11 @@ import time
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, HTTPException, Request, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel
 from psycopg.types.json import Jsonb
 
-from app import auth, db, ingest, rules, worklist
+from app import auth, db, ingest, pages as site, rules, worklist
 
 MAX_FILE_BYTES = 5_000_000
 
@@ -82,6 +82,27 @@ def readyz():
         log_event(event="readiness_failed", error=type(exc).__name__)
         return JSONResponse({"status": "unavailable"}, status_code=503)
     return {"status": "ready"}
+
+
+@app.get("/", response_class=HTMLResponse, include_in_schema=False)
+def home():
+    return site.HOME
+
+
+@app.get("/status")
+def status():
+    """Public: totals for the last Magnolia Bay import. No names, IDs, phones or keys."""
+    ensure_setup()
+    with db.connect() as conn:
+        run = conn.execute("SELECT at, status, detail FROM ingest_runs WHERE tenant_id = 'magnolia-bay' "
+                           "ORDER BY run_id DESC LIMIT 1").fetchone()
+    if not run:
+        return {"last_run": None}
+    counts = run["detail"]
+    return {"last_run": {"at": run["at"], "result": run["status"],
+                         "rows_read": counts.get("member_rows", 0) + counts.get("claim_rows", 0),
+                         "new": counts.get("new_versions", 0), "unchanged": counts.get("already_seen", 0),
+                         "rejected": counts.get("quarantined", 0)}}
 
 
 def read_json(upload):

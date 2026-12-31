@@ -148,3 +148,14 @@ def test_bad_rows_are_quarantined_and_logs_hold_no_member_data(client, capsys, m
     assert '"path": "/v1/members/lookup"' in out
     for private in ("TEST-01", "TEST-02", "555", "CM One"):
         assert private not in out
+
+
+def test_home_and_status_are_public_and_show_only_totals(client):
+    upload(client, [member("TEST-01")])
+    upload(client, [member("TEST-01")])
+
+    assert "Authorization: Bearer" in client.get("/").text
+    body = client.get("/status")
+    run = body.json()["last_run"]
+    assert (run["result"], run["rows_read"], run["new"], run["unchanged"], run["rejected"]) == ("succeeded", 1, 0, 1, 0)
+    assert "TEST-01" not in body.text and "555" not in body.text

@@ -221,11 +221,27 @@ def ids(client, **kwargs):
     return [i["member_id"] for i in worklist(client, **kwargs)]
 
 
-def test_recently_contacted_rank_below_everyone_and_the_window_is_a_setting(client, monkeypatch):
-    upload(client, [member("TEST-01", open_gaps=["GSD", "EED"], risk_tier=4, last_contact_at="2026-12-23T10:00:00Z",
-                           last_contact_outcome="voicemail"), member("TEST-02", risk_tier=1)])
+def test_voicemail_drops_for_1_day_reached_for_7_and_both_are_settings(client, monkeypatch):
+    def load(outcome, day, snapshot):
+        upload(client, [member("TEST-01", risk_tier=4, last_contact_at=f"2026-12-{day}T10:00:00Z",
+                               last_contact_outcome=outcome), member("TEST-02", risk_tier=1)], snapshot=snapshot)
+        return ids(client)
+
+    assert load("voicemail", 27, "2026-12-27") == ["TEST-01", "TEST-02"]  # two days ago: try again
+    assert load("no_answer", 28, "2026-12-28") == ["TEST-02", "TEST-01"]
+    monkeypatch.setenv("RECENT_DAYS_ATTEMPT", "0")
+    assert ids(client) == ["TEST-01", "TEST-02"]
+    assert load("reached", 23, "2026-12-29") == ["TEST-02", "TEST-01"]  # reached 6 days ago
+    monkeypatch.setenv("RECENT_DAYS_REACHED", "5")
+    assert ids(client) == ["TEST-01", "TEST-02"]
+
+
+def test_a_logged_voicemail_comes_back_up_once_today_has_moved_on(client):
+    upload(client, [member("TEST-01", risk_tier=4), member("TEST-02", risk_tier=1)])
+    log_call(client, "TEST-01", "voicemail")
     assert ids(client) == ["TEST-02", "TEST-01"]
-    monkeypatch.setenv("RECENT_CONTACT_DAYS", "3")
+    with psycopg.connect(URL) as conn:
+        conn.execute("UPDATE tenants SET today = (SELECT max(at)::date + 3 FROM outcomes)")
     assert ids(client) == ["TEST-01", "TEST-02"]
 
 

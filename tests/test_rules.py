@@ -93,7 +93,12 @@ def test_opted_out_is_permanent():
     assert rules.apply_calls(member(), [call("opted_out", 1), call("reached", 2)])["do_not_contact"] is True
 
 
-def test_recent_means_within_the_window_or_later():
-    for day, expected in ((21, False), (22, True), (29, True), (31, True)):
-        assert rules.recently_contacted(member(last_contact_at=at(day)), TODAY, 7) is expected
-    assert rules.recently_contacted(member(), TODAY, 7) is False
+def test_reached_counts_for_7_days_and_an_attempt_for_1():
+    def recent(**changes):
+        return rules.recently_contacted(member(**changes), TODAY, 7, 1)
+
+    for day, expected in ((27, False), (28, True), (29, True), (31, True)):
+        assert recent(last_contact_at=at(day)) is expected
+    for day, expected in ((21, False), (22, True)):
+        assert recent(last_contact_at=at(day), last_reached_at=at(day)) is expected
+    assert recent() is False

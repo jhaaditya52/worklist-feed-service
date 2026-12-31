@@ -65,14 +65,12 @@ async def request_log(request: Request, call_next):
     return response
 
 
-@app.get("/health", include_in_schema=False)  # old name, until the host's health check is moved
 @app.get("/healthz")
 def healthz():
     """Is the app running? No database, no member data."""
     return {"status": "ok"}
 
 
-@app.get("/ready", include_in_schema=False)
 @app.get("/readyz")
 def readyz():
     """Can we reach the database and are the tables there?"""

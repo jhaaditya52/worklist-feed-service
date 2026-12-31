@@ -24,7 +24,8 @@ def build(conn, tenant):
                              "WHERE tenant_id = %s ORDER BY at, id", (tenant,)):
         calls.setdefault(call["member_id"], []).append(call)
     held = {r["member_id"] for r in conn.execute("SELECT member_id FROM holds WHERE tenant_id = %s", (tenant,))}
-    days = int(os.environ.get("RECENT_CONTACT_DAYS", "7"))
+    reached_days = int(os.environ.get("RECENT_DAYS_REACHED", "7"))
+    attempt_days = int(os.environ.get("RECENT_DAYS_ATTEMPT", "1"))  # voicemail, no answer
 
     entries = []
     for member in members:
@@ -35,7 +36,7 @@ def build(conn, tenant):
         list_name, why = rules.classify(member, gaps)
         digits = rules.phone_digits(member["phone"])
         shared = list_name == "call" and numbers[digits] > 1
-        recent = list_name == "call" and rules.recently_contacted(member, dates["today"], days)
+        recent = list_name == "call" and rules.recently_contacted(member, dates["today"], reached_days, attempt_days)
         entries.append({"member": member, "gaps": gaps, "list": list_name, "why": why, "recent": recent,
                         "warnings": [rules.SHARED_NUMBER_WARNING] if shared else []})
     # On the call list, anyone contacted recently goes below everyone else.

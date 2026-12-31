@@ -15,6 +15,7 @@ if path.exists():
 keys = {user: secrets.token_urlsafe(32) for _, user, _ in USERS}
 lines = [f"{user.upper().replace('-', '_')}_KEY={key}" for user, key in keys.items()]
 hashes = ",".join(f"{hashlib.sha256(keys[u].encode()).hexdigest()}:{t}:{u}:{r}" for t, u, r in USERS)
+path.parent.mkdir(exist_ok=True)
 path.touch(mode=0o600)
 path.write_text("\n".join([*lines, f"KEY_HASHES={hashes}"]) + "\n")
 print(f"wrote {len(USERS)} keys to {path.name}")

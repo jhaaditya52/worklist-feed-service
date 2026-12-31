@@ -94,6 +94,7 @@ def apply_calls(member, calls):
             bad_numbers.add(call["phone_digits"])
         elif call["outcome"] == "reached":
             bad_numbers.discard(call["phone_digits"])
+            after["last_reached_at"] = call["at"]
         elif call["outcome"] == "opted_out":
             after["do_not_contact"] = True
         if call["at"] > (after["last_contact_at"] or NEVER):
@@ -106,10 +107,12 @@ def apply_calls(member, calls):
     return after
 
 
-def recently_contacted(member, today, days):
-    """Contacted within `days` of today, or after it."""
-    last = member["last_contact_at"]
-    return bool(last) and last.astimezone(timezone.utc).date() >= today - timedelta(days=days)
+def recently_contacted(member, today, reached_days, attempt_days):
+    """Reached within reached_days of today, or any contact within attempt_days (or later than today)."""
+    def within(when, days):
+        return bool(when) and when.astimezone(timezone.utc).date() >= today - timedelta(days=days)
+
+    return within(member.get("last_reached_at"), reached_days) or within(member["last_contact_at"], attempt_days)
 
 
 def classify(member, gaps):

@@ -59,6 +59,8 @@ Docker: `docker build -t worklist .` then run with `DATABASE_URL`, `KEY_HASHES` 
 
 Settings: `RECENT_DAYS_REACHED` (7), `RECENT_DAYS_ATTEMPT` (1).
 
+GitHub Actions runs the tests and builds the Docker image on every push.
+
 ## Why this stack, database and login
 
 - **FastAPI:** it validates input and gives reviewers a `/docs` page to try the API, with little code.

@@ -1,0 +1,18 @@
+# Private: test brief, supplied data, notes
+private/
+CLAUDE.md
+CLAUDE.local.md
+.claude/
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+.DS_Store

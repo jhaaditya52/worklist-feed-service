@@ -40,15 +40,31 @@ uvicorn app.main:app
 pytest                               # wipes worklist_test; refuses non-local databases
 ```
 
+### Load the demo data
+
+With the server running, in a second terminal in the repo:
+
+```sh
+export DEMO_OPS_KEY="$(grep '^DEMO_OPS_KEY=' private/keys.env | cut -d= -f2-)"
+curl -H "Authorization: Bearer $DEMO_OPS_KEY" \
+  -F members=@demo_data/members_page_1.json \
+  -F claims=@demo_data/claims.json \
+  http://127.0.0.1:8000/v1/imports
+```
+
+Run it twice: the second run reports `new_versions: 0`.
+
 Docker: `docker build -t worklist .` then run with `DATABASE_URL`, `KEY_HASHES` and `-p 8000:8000`.
 
 Settings: `RECENT_DAYS_REACHED` (7), `RECENT_DAYS_ATTEMPT` (1).
 
 ## Why this stack, database and login
 
-- **FastAPI:** small, validates input, and gives reviewers a `/docs` page to try the API.
-- **Postgres:** unique keys and transactions are what make imports and outcomes safe to repeat. One database is enough at this size.
-- **API keys:** callers include an agent, so a bearer key per caller is simple and fixes its tenant and role. Keys are random and only their hashes are stored. There is no expiry, and changing keys needs a redeploy. A real deployment would use single sign-on for care managers.
+- **FastAPI:** it validates input and gives reviewers a `/docs` page to try the API, with little code.
+- **Postgres:** unique keys and transactions make imports and outcomes safe to repeat.
+- **Railway:** app and Postgres in one project, deployed on each push, with sleep mode off. It is on the free trial.
+- **API keys:** each key fixes the tenant and role, and there are no passwords to manage. Only hashes are stored.
+- **What API keys give up:** no expiry, no single sign-on or second factor, anyone holding a key can use it, and changing one needs a redeploy.
 
 ## How it decides
 
@@ -62,6 +78,7 @@ Settings: `RECENT_DAYS_REACHED` (7), `RECENT_DAYS_ATTEMPT` (1).
 
 ## Assumptions to confirm
 
+- Tomas had heard there were about 8 weeks left in the measure year and is checking the date. Until then:
 - Today is 29 Dec 2026 and the measure year ends 31 Dec 2026. For recency only, the later of 29 Dec and the current date is used, because logged calls carry the real time.
 - Risk tier 4 is the highest. Adding risk tier to the order is our choice.
 - `A1C-LAB` claims do not close GSD: they have no result value and are marked informational.

@@ -159,3 +159,19 @@ def test_home_and_status_are_public_and_show_only_totals(client):
     run = body.json()["last_run"]
     assert (run["result"], run["rows_read"], run["new"], run["unchanged"], run["rejected"]) == ("succeeded", 1, 0, 1, 0)
     assert "TEST-01" not in body.text and "555" not in body.text
+
+
+def test_list_members_by_care_manager(client):
+    upload(client, [member("TEST-01"), member("TEST-02", enrollment_status="deceased"),
+                    member("TEST-03", care_manager="CM Two")])
+
+    def listed(key="cm", **params):
+        return client.get("/v1/members", params={"care_manager": "CM One"} | params, headers=bearer(key))
+
+    body = listed().json()
+    assert body["total"] == 2
+    assert {(i["member_id"], i["status"]) for i in body["items"]} == {("TEST-01", "call"), ("TEST-02", "deceased")}
+    assert len(listed(limit=1, offset=1).json()["items"]) == 1
+    assert listed(key="other").json()["total"] == 0
+    assert listed(key="agent").status_code == 403
+    assert rows("SELECT count(*) FROM audit_log WHERE action = 'list_members'") == [(3,)]

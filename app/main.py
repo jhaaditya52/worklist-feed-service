@@ -163,6 +163,20 @@ def rules_reason(entry):
     return f"{text}; {entry['why'].replace('_', ' ')}" if entry["list"] == "find_contact" else text
 
 
+@app.get("/v1/members")
+def list_members(care_manager: str, limit: int = 50, offset: int = 0, who=Depends(auth.require("care_manager"))):
+    """Everyone assigned to one care manager, including those not to be contacted, and why."""
+    if not 1 <= limit <= 200 or offset < 0:
+        raise HTTPException(422, "limit is 1 to 200, offset is 0 or more")
+    with db.connect() as conn:
+        entries = [e for e in worklist.build(conn, who["tenant_id"]) if e["member"]["care_manager"] == care_manager]
+        items = [{"member_id": e["member"]["member_id"], "list": e["list"], "status": e["why"],
+                  "open_gaps": e["gaps"], "risk_tier": e["member"]["risk_tier"]}
+                 for e in entries[offset:offset + limit]]
+        audit(conn, who, "list_members", [i["member_id"] for i in items])
+    return {"total": len(entries), "items": items}
+
+
 class Lookup(BaseModel):
     member_id: str
 

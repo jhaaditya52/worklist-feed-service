@@ -1,7 +1,7 @@
 """The business rules, as plain functions with no database, so they are easy to test."""
 
 import re
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 MEASURES = ("GSD", "EED")
 ENROLLMENT = ("active", "pending", "deceased")
@@ -62,12 +62,64 @@ def open_gaps(export_gaps, claims, today, year_end):
     return [m for m in MEASURES if m in export_gaps and m not in closed]
 
 
+NEVER = datetime.min.replace(tzinfo=timezone.utc)
+
+
+def export_calls(versions):
+    """The calls an export reports, from one member's rows (oldest first), with the number dialled.
+
+    A later row can repeat an old call next to a new number, so the number is taken from the
+    first row that reports the call.
+    """
+    calls, last_good = {}, None
+    for row in versions:
+        digits = phone_digits(row.get("phone"))
+        if row.get("last_contact_outcome"):
+            at = datetime.fromisoformat(row["last_contact_at"]) if row.get("last_contact_at") else NEVER
+            calls.setdefault((at, row["last_contact_outcome"]),
+                             {"at": at, "outcome": row["last_contact_outcome"], "phone_digits": digits or last_good})
+        last_good = digits or last_good
+    return list(calls.values())
+
+
+def apply_calls(member, calls):
+    """The member as they stand after every known call, from the export and logged here.
+
+    wrong_number sticks to the number dialled until someone is reached on it.
+    opted_out is permanent.
+    """
+    after, bad_numbers = dict(member), set()
+    for call in sorted(calls, key=lambda c: c["at"]):
+        if call["outcome"] == "wrong_number":
+            bad_numbers.add(call["phone_digits"])
+        elif call["outcome"] == "reached":
+            bad_numbers.discard(call["phone_digits"])
+        elif call["outcome"] == "opted_out":
+            after["do_not_contact"] = True
+        if call["at"] > (after["last_contact_at"] or NEVER):
+            after["last_contact_at"] = call["at"]
+            after["last_contact_outcome"] = call["outcome"]
+    if phone_digits(member["phone"]) in bad_numbers:
+        after["last_contact_outcome"] = "wrong_number"
+    elif after["last_contact_outcome"] == "wrong_number":
+        after["last_contact_outcome"] = None  # that was a different number
+    return after
+
+
+def recently_contacted(member, today, days):
+    """Contacted within `days` of today, or after it."""
+    last = member["last_contact_at"]
+    return bool(last) and last.astimezone(timezone.utc).date() >= today - timedelta(days=days)
+
+
 def classify(member, gaps):
     """Return (list name, why). Only 'call' and 'find_contact' are ever contacted."""
     if member["enrollment_status"] == "deceased":
         return "excluded", "deceased"
     if member["do_not_contact"]:
         return "excluded", "do_not_contact"
+    if member.get("data_hold"):
+        return "excluded", "data_problem"
     if member["enrollment_status"] == "pending":
         return "excluded", "pending"
     if not gaps:
@@ -84,7 +136,7 @@ def classify(member, gaps):
 def sort_key(member, gaps):
     """More gaps, higher risk tier, longest since contact (never first), then member ID."""
     last = member["last_contact_at"]
-    return (-len(gaps), -member["risk_tier"], last or datetime.min.replace(tzinfo=timezone.utc), member["member_id"])
+    return (-len(gaps), -member["risk_tier"], last or NEVER, member["member_id"])
 
 
 def explain(member, gaps):

@@ -54,10 +54,14 @@ def run(conn, tenant, pages, claims_file):
                            (tenant, source, record_id, content_hash(row), event_date, Jsonb(row))).rowcount
         counts["new_versions" if new else "already_seen"] += 1
 
+    good, bad = set(), set()
     for page in pages:
         for row in page["data"]:
             counts["member_rows"] += 1
             problem = rules.member_problem(row)
+            member_id = row.get("member_id") if isinstance(row, dict) else None
+            if isinstance(member_id, str) and member_id:
+                (bad if problem else good).add(member_id)
             save("members", None if problem else row["member_id"], snapshot, row, problem)
     for row in claims_file["data"]:
         counts["claim_rows"] += 1
@@ -65,6 +69,7 @@ def run(conn, tenant, pages, claims_file):
         record_id = None if problem else f"{row['member_id']}|{row['code']}|{row['service_date']}"
         save("claims", record_id, None if problem else row["received_date"], row, problem)
 
+    update_holds(conn, tenant, snapshot, good, bad)
     rebuild_members(conn, tenant)
     counts["golden_members"] = conn.execute(
         "SELECT count(*) AS n FROM golden_members WHERE tenant_id = %s", (tenant,)).fetchone()["n"]
@@ -84,12 +89,28 @@ def current_rows(conn, tenant, source):
         (tenant, source)).fetchall()
 
 
+def update_holds(conn, tenant, snapshot, good, bad):
+    """Hold a member whose newest row is bad. A good row at least as new releases them."""
+    for member_id in bad:
+        conn.execute(
+            """INSERT INTO holds SELECT %(t)s, %(m)s, %(d)s WHERE NOT EXISTS (
+                 SELECT 1 FROM source_records WHERE tenant_id = %(t)s AND source = 'members'
+                 AND record_id = %(m)s AND event_date > %(d)s)
+               ON CONFLICT (tenant_id, member_id)
+               DO UPDATE SET snapshot_date = greatest(holds.snapshot_date, EXCLUDED.snapshot_date)""",
+            {"t": tenant, "m": member_id, "d": snapshot})
+    for member_id in good - bad:
+        conn.execute("DELETE FROM holds WHERE tenant_id = %s AND member_id = %s AND snapshot_date <= %s",
+                     (tenant, member_id, snapshot))
+
+
 def rebuild_members(conn, tenant):
-    # A blank phone in a newer row must not erase a number we already had.
+    # The newest number that can be dialled wins; a blank or broken one never erases it.
     phones = {r["record_id"]: r["phone"] for r in conn.execute(
         """SELECT DISTINCT ON (record_id) record_id, data->>'phone' AS phone FROM source_records
            WHERE tenant_id = %s AND source = 'members' AND coalesce(data->>'phone', '') <> ''
-           ORDER BY record_id, event_date DESC, content_hash DESC""", (tenant,))}
+           ORDER BY record_id, length(regexp_replace(data->>'phone', '[^0-9]', '', 'g')) = 10 DESC,
+                    event_date DESC, content_hash DESC""", (tenant,))}
     columns = ["tenant_id", "member_id", "first_name", "last_name", "birth_year", "preferred_language",
                "care_manager", "risk_tier", "open_gaps", "last_contact_at", "last_contact_outcome", "phone",
                "do_not_contact", "phone_consent", "enrollment_status"]

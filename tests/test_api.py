@@ -20,7 +20,7 @@ def client(monkeypatch):
     with psycopg.connect(URL, autocommit=True) as conn:
         conn.execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public")
     keys = {"op": ("magnolia-bay", "operator"), "cm": ("magnolia-bay", "care_manager"),
-            "agent": ("magnolia-bay", "agent"), "other": ("demo-tenant", "care_manager")}
+            "agent": ("magnolia-bay", "agent"), "other": ("demo-tenant", "care_manager"), "otherop": ("demo-tenant", "operator")}
     monkeypatch.setenv("DATABASE_URL", URL)
     monkeypatch.setenv("KEY_HASHES", ",".join(f"{auth.key_hash(k)}:{t}:{k}:{r}" for k, (t, r) in keys.items()))
     monkeypatch.setattr(main, "_ready", False)
@@ -175,3 +175,98 @@ def test_list_members_by_care_manager(client):
     assert listed(key="other").json()["total"] == 0
     assert listed(key="agent").status_code == 403
     assert rows("SELECT count(*) FROM audit_log WHERE action = 'list_members'") == [(3,)]
+
+
+def log_call(client, member_id, outcome, key="request-0001", user="cm"):
+    return client.post("/v1/outcomes", json={"member_id": member_id, "outcome": outcome},
+                       headers=bearer(user) | {"Idempotency-Key": key})
+
+
+def test_outcome_is_recorded_once_and_changes_the_list_at_once(client):
+    upload(client, [member("TEST-01"), member("TEST-02")])
+    assert [i["member_id"] for i in worklist(client)] == ["TEST-01", "TEST-02"]
+
+    first = log_call(client, "TEST-01", "voicemail")
+    again = log_call(client, "TEST-01", "voicemail")
+    assert (first.status_code, again.status_code, again.json()["replayed"]) == (201, 200, True)
+    assert rows("SELECT count(*) FROM outcomes") == [(1,)]
+    assert [i["member_id"] for i in worklist(client)] == ["TEST-02", "TEST-01"]
+    assert log_call(client, "TEST-01", "reached").status_code == 409
+
+
+def test_reimport_does_not_undo_an_outcome_but_a_new_number_clears_wrong_number(client):
+    old = [member("TEST-01", last_contact_at="2026-12-01T10:00:00Z", last_contact_outcome="voicemail")]
+    upload(client, old)
+    assert log_call(client, "TEST-01", "wrong_number").json()["list"] == "find_contact"
+
+    upload(client, old)
+    assert worklist(client) == []
+    assert [i["member_id"] for i in worklist(client, list_name="find_contact")] == ["TEST-01"]
+
+    upload(client, [old[0] | {"phone": "(555) 010-7777"}], snapshot="2026-12-28")
+    assert [i["member_id"] for i in worklist(client)] == ["TEST-01"]
+
+
+def test_outcome_needs_a_key_the_right_role_and_the_right_tenant(client):
+    upload(client, [member("TEST-01")])
+    body = {"member_id": "TEST-01", "outcome": "reached"}
+    assert client.post("/v1/outcomes", json=body, headers=bearer("cm")).status_code == 422
+    assert log_call(client, "TEST-01", "reached", user="agent").status_code == 403
+    assert log_call(client, "TEST-01", "reached", user="other").status_code == 404
+    assert log_call(client, "TEST-01", "shouted").status_code == 422
+    assert rows("SELECT count(*) FROM outcomes") == [(0,)]
+
+
+def ids(client, **kwargs):
+    return [i["member_id"] for i in worklist(client, **kwargs)]
+
+
+def test_recently_contacted_rank_below_everyone_and_the_window_is_a_setting(client, monkeypatch):
+    upload(client, [member("TEST-01", open_gaps=["GSD", "EED"], risk_tier=4, last_contact_at="2026-12-23T10:00:00Z",
+                           last_contact_outcome="voicemail"), member("TEST-02", risk_tier=1)])
+    assert ids(client) == ["TEST-02", "TEST-01"]
+    monkeypatch.setenv("RECENT_CONTACT_DAYS", "3")
+    assert ids(client) == ["TEST-01", "TEST-02"]
+
+
+def test_same_member_id_in_two_tenants_stays_separate(client):
+    upload(client, [member("TEST-01", risk_tier=4)])
+    upload(client, [member("TEST-01", risk_tier=1, care_manager="Demo CM")], key="otherop")
+    log_call(client, "TEST-01", "opted_out", user="other")
+
+    assert [(i["member_id"], i["risk_tier"]) for i in worklist(client)] == [("TEST-01", 4)]
+    found = client.post("/v1/members/lookup", json={"member_id": "TEST-01"}, headers=bearer("other")).json()
+    assert (found["care_manager"], found["risk_tier"], found["status"]) == ("Demo CM", 1, "do_not_contact")
+
+
+def test_new_valid_number_returns_an_exported_wrong_number_to_the_call_list(client):
+    row = member("TEST-01", last_contact_at="2026-12-01T10:00:00Z", last_contact_outcome="wrong_number")
+    upload(client, [row], snapshot="2026-12-20")
+    assert ids(client, list_name="find_contact") == ["TEST-01"]
+    upload(client, [row | {"phone": "(555) 010-7777"}], snapshot="2026-12-23")
+    assert ids(client) == ["TEST-01"]
+
+
+def test_newest_valid_phone_wins_over_a_newer_broken_one(client):
+    upload(client, [member("TEST-01")], snapshot="2026-12-20")
+    upload(client, [member("TEST-01", phone="N/A")], snapshot="2026-12-23")
+    assert rows("SELECT phone FROM golden_members") == [("(555) 010-0001",)]
+    assert ids(client) == ["TEST-01"]
+
+
+def test_member_whose_newest_row_is_rejected_is_on_neither_list_until_fixed(client):
+    upload(client, [member("TEST-01")], snapshot="2026-12-20")
+    upload(client, [member("TEST-01", contact_prefs=None)], snapshot="2026-12-23")
+    upload(client, [member("TEST-01")], snapshot="2026-12-20")  # the old file again does not release them
+    assert ids(client) == [] and ids(client, list_name="find_contact") == []
+    upload(client, [member("TEST-01", risk_tier=3)], snapshot="2026-12-23")
+    assert ids(client) == ["TEST-01"]
+
+
+def test_opted_out_removes_at_once_and_reimport_does_not_undo_it(client):
+    upload(client, [member("TEST-01")])
+    assert log_call(client, "TEST-01", "opted_out").json()["status"] == "do_not_contact"
+    assert ids(client) == []
+    upload(client, [member("TEST-01")])
+    upload(client, [member("TEST-01", risk_tier=4)], snapshot="2026-12-28")
+    assert ids(client) == [] and ids(client, list_name="find_contact") == []

@@ -42,6 +42,13 @@ CREATE TABLE IF NOT EXISTS quarantine (
   data JSONB NOT NULL,
   PRIMARY KEY (tenant_id, source, content_hash)
 );
+-- Members whose newest row was rejected: not contacted until a good row arrives.
+CREATE TABLE IF NOT EXISTS holds (
+  tenant_id TEXT NOT NULL REFERENCES tenants,
+  member_id TEXT NOT NULL,
+  snapshot_date DATE NOT NULL,
+  PRIMARY KEY (tenant_id, member_id)
+);
 CREATE TABLE IF NOT EXISTS golden_members (
   tenant_id TEXT NOT NULL REFERENCES tenants,
   member_id TEXT NOT NULL,
@@ -50,6 +57,19 @@ CREATE TABLE IF NOT EXISTS golden_members (
   last_contact_at TIMESTAMPTZ, last_contact_outcome TEXT, phone TEXT,
   do_not_contact BOOLEAN NOT NULL, phone_consent BOOLEAN NOT NULL, enrollment_status TEXT NOT NULL,
   PRIMARY KEY (tenant_id, member_id)
+);
+-- Calls logged here. Imports never touch this table.
+CREATE TABLE IF NOT EXISTS outcomes (
+  id BIGSERIAL PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  member_id TEXT NOT NULL,
+  idempotency_key TEXT NOT NULL,
+  outcome TEXT NOT NULL CHECK (outcome IN ('reached','voicemail','no_answer','wrong_number','opted_out')),
+  at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+  user_id TEXT NOT NULL,
+  phone_digits TEXT,                -- the number that was on file for this call
+  UNIQUE (tenant_id, idempotency_key),
+  FOREIGN KEY (tenant_id, member_id) REFERENCES golden_members
 );
 CREATE TABLE IF NOT EXISTS audit_log (
   id BIGSERIAL PRIMARY KEY,

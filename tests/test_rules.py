@@ -62,3 +62,38 @@ def test_bad_rows_are_named():
     assert rules.member_problem(good | {"last_contact_at": "yesterday"}) == "bad last_contact_at"
     row = {"member_id": "TEST-1", "code": "EED", "service_date": "2026-12-30", "received_date": "2026-12-29"}
     assert rules.claim_problem(row, TODAY) == "service_date is in the future"
+
+
+def at(day):
+    return datetime(2026, 12, day, tzinfo=timezone.utc)
+
+
+def call(outcome, day, digits="5550100001"):
+    return {"outcome": outcome, "at": at(day), "phone_digits": digits}
+
+
+def test_wrong_number_applies_only_to_the_number_dialled():
+    def outcome(person, *calls):
+        return rules.apply_calls(person, calls)["last_contact_outcome"]
+
+    person = member()
+    assert outcome(person, call("wrong_number", 20)) == "wrong_number"
+    assert outcome(person, call("wrong_number", 20), call("voicemail", 21)) == "wrong_number"
+    assert outcome(person, call("wrong_number", 20), call("reached", 21)) == "reached"
+    assert outcome(member(phone="(555) 010-0002"), call("wrong_number", 20)) is None
+
+
+def test_the_number_dialled_comes_from_the_first_row_that_reports_the_call():
+    reported = {"last_contact_at": "2026-12-01T10:00:00Z", "last_contact_outcome": "wrong_number"}
+    (only,) = rules.export_calls([reported | {"phone": "(555) 010-0001"}, reported | {"phone": "(555) 010-0002"}])
+    assert only["phone_digits"] == "5550100001"
+
+
+def test_opted_out_is_permanent():
+    assert rules.apply_calls(member(), [call("opted_out", 1), call("reached", 2)])["do_not_contact"] is True
+
+
+def test_recent_means_within_the_window_or_later():
+    for day, expected in ((21, False), (22, True), (29, True), (31, True)):
+        assert rules.recently_contacted(member(last_contact_at=at(day)), TODAY, 7) is expected
+    assert rules.recently_contacted(member(), TODAY, 7) is False

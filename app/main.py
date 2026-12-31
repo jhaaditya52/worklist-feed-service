@@ -3,10 +3,12 @@ import logging
 import sys
 import time
 from contextlib import asynccontextmanager
+from typing import Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse
-from pydantic import BaseModel
+from starlette.responses import Response
+from pydantic import BaseModel, Field
 from psycopg.types.json import Jsonb
 
 from app import auth, db, ingest, pages as site, rules, worklist
@@ -160,6 +162,8 @@ def get_worklist(care_manager: str, list: str = "call", limit: int = 50,
 
 def rules_reason(entry):
     text = rules.explain(entry["member"], entry["gaps"])
+    if entry["recent"]:
+        text += "; contacted recently, so ranked last"
     return f"{text}; {entry['why'].replace('_', ' ')}" if entry["list"] == "find_contact" else text
 
 
@@ -198,3 +202,37 @@ def lookup(body: Lookup, who=Depends(auth.require("care_manager", "agent"))):
             result["contact"] = {k: member[k] for k in ("first_name", "last_name", "preferred_language", "phone")}
         audit(conn, who, "lookup", [member["member_id"]])
     return result
+
+
+class Outcome(BaseModel):
+    member_id: str
+    outcome: Literal["reached", "voicemail", "no_answer", "wrong_number", "opted_out"]
+
+
+@app.post("/v1/outcomes", status_code=201)
+def log_outcome(body: Outcome, response: Response,
+                idempotency_key: str = Header(min_length=8, max_length=200),
+                who=Depends(auth.require("care_manager"))):
+    """Sending the same request again with the same key records it once."""
+    tenant = who["tenant_id"]
+    with db.connect() as conn:
+        member = conn.execute("SELECT phone FROM golden_members WHERE tenant_id = %s AND member_id = %s",
+                              (tenant, body.member_id)).fetchone()
+        if not member:
+            raise HTTPException(404, "not found")
+        saved = conn.execute(
+            "INSERT INTO outcomes (tenant_id, member_id, idempotency_key, outcome, user_id, phone_digits) "
+            "VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (tenant_id, idempotency_key) DO NOTHING RETURNING at",
+            (tenant, body.member_id, idempotency_key, body.outcome, who["user_id"],
+             rules.phone_digits(member["phone"]))).fetchone()
+        replayed = saved is None
+        if replayed:
+            saved = conn.execute("SELECT member_id, outcome, at FROM outcomes "
+                                 "WHERE tenant_id = %s AND idempotency_key = %s", (tenant, idempotency_key)).fetchone()
+            if (saved["member_id"], saved["outcome"]) != (body.member_id, body.outcome):
+                raise HTTPException(409, "this Idempotency-Key was already used for a different outcome")
+            response.status_code = 200
+        entry = next(e for e in worklist.build(conn, tenant) if e["member"]["member_id"] == body.member_id)
+        audit(conn, who, "outcome_replay" if replayed else "outcome", [body.member_id])
+    return {"member_id": body.member_id, "outcome": body.outcome, "at": saved["at"], "replayed": replayed,
+            "list": entry["list"], "status": entry["why"]}

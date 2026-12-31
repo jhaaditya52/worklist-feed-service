@@ -87,7 +87,7 @@ GitHub Actions runs the tests and builds the Docker image on every push.
 
 Twenty per care manager, from the call list only, with the same exclusions and claim closure. Score is 1000 per open gap plus risk tier. When fewer than 30 days remain in the measure year (ends 31 Dec 2026), each open gap adds 1000 more. Recently contacted members still rank last.
 
-Because gaps already outrank risk tier, the boost raises scores but does not change today's order. `as_of` previews the boost and recency for a later date; gaps and claims stay at the snapshot date. To roll back, revert the commit: there is no database change.
+Because gaps already outrank risk tier, the boost raises scores but does not change today's order. `as_of` previews the boost and recency for a later date; gaps and claims stay at the snapshot date. To roll back, revert the Stage 3 commits, newest first: there is no database change.
 
 ## Confirmed by Tomas
 

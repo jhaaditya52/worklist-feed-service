@@ -42,7 +42,13 @@ pytest                               # wipes worklist_test; refuses non-local da
 
 Docker: `docker build -t worklist .` then run with `DATABASE_URL`, `KEY_HASHES` and `-p 8000:8000`.
 
-Settings: `RECENT_DAYS_REACHED` (7), `RECENT_DAYS_ATTEMPT` (1). Stack: FastAPI, Postgres, Railway. Postgres gives the unique keys and transactions that idempotency rests on.
+Settings: `RECENT_DAYS_REACHED` (7), `RECENT_DAYS_ATTEMPT` (1).
+
+## Why this stack, database and login
+
+- **FastAPI:** small, validates input, and gives reviewers a `/docs` page to try the API.
+- **Postgres:** unique keys and transactions are what make imports and outcomes safe to repeat. One database is enough at this size.
+- **API keys:** callers include an agent, so a bearer key per caller is simple and fixes its tenant and role. Keys are random and only their hashes are stored. There is no expiry, and changing keys needs a redeploy. A real deployment would use single sign-on for care managers.
 
 ## How it decides
 
@@ -76,18 +82,26 @@ Settings: `RECENT_DAYS_REACHED` (7), `RECENT_DAYS_ATTEMPT` (1). Stack: FastAPI, 
 | 6 care managers in the export, brief says 26 | Served as given |
 | No tenant, Medicaid ID, claim ID, reversal status, lab or contact-log file | See cut list |
 
+## Known limitations
+
+- Not load-tested. Every worklist request rebuilds the tenant's lists in memory.
+- No way to undo a mistaken opt-out.
+- The shared-number warning appears on 45 of 77 calls, so it may be ignored.
+- Any care manager key sees its whole tenant.
+- The API cannot list care manager names; you need one from the export.
+- A rejected row without a member ID cannot hold anyone back.
+- A null character in an uploaded row fails the whole import.
+- Members missing from a newer export are kept, not removed.
+- `today` is a stored date; nothing advances it for gaps.
+
 ## Cut list
 
 - Matching one person across different IDs: no Medicaid ID or full birth date to do it safely. Possible duplicates are not flagged.
 - Reversals and a lab feed: not in the data.
 - Queue, staging and precomputed lists: see [ARCHITECTURE.md](ARCHITECTURE.md).
-- Members missing from a newer export are kept, not removed.
-- A rejected row without a member ID cannot hold anyone back.
 - Metrics, dead-letter replay and a merge audit trail. Rejected rows are kept in a quarantine table.
-- Per-care-manager access limits: any care manager key sees its whole tenant.
-- The shared-number warning appears on 45 of 77 calls, so it may be ignored.
-- No way to undo a mistaken opt-out.
+- Per-care-manager access limits.
 
 ## AI usage
 
-I used one Claude chat to plan and review, and Claude Code to write the code, tests, Dockerfile and first drafts of these documents, and to set up Railway. Claude proposed designs and found several issues, including shared phone numbers. I approved or changed the rules: pending members, wrong numbers, lab claims, ranking, and recency (different windows for voicemail and reached). The recency clock bug was caught in review and fixed. Checks: automated tests, the supplied files run locally and live, a repeat import, and cross-tenant requests.
+Claude wrote most of the code and helped with design and review; I made the decisions. One Claude chat planned and reviewed; Claude Code wrote the code, tests, Dockerfile and first drafts of these documents, and set up Railway. Claude found issues such as shared phone numbers and proposed rules, which I approved or changed, including pending members, wrong numbers, lab claims, ranking and recent contact. Checks: automated tests, the supplied files run locally and live, a repeat import, and requests across tenants.

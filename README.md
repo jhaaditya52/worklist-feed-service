@@ -123,4 +123,13 @@ Settings: `RECENT_DAYS_REACHED` (7), `RECENT_DAYS_ATTEMPT` (1).
 
 ## AI usage
 
-Claude wrote most of the code and helped with design and review; I made the decisions. One Claude chat planned and reviewed; Claude Code wrote the code, tests, Dockerfile and first drafts of these documents, and set up Railway. Claude found issues such as shared phone numbers and proposed rules, which I approved or changed, including pending members, wrong numbers, lab claims, ranking and recent contact. Checks: automated tests, the supplied files run locally and live, a repeat import, and requests across tenants.
+Claude wrote most of the code and helped with design and review; I made the decisions. I ran two Claude sessions that shared a notes file: one planned, reviewed and helped draft my written answer; Claude Code wrote the code, tests, Dockerfile and documents, and deployed to Railway. I passed findings between them.
+
+Cross-checking caught real problems:
+
+- The builder found the first design would have called members whose gaps were already closed, and spotted shared phone numbers.
+- The reviewer found contacted members stayed at rank 1.
+- A recency rule suggested in review never expired for logged calls.
+- A final code scan found that a do-not-contact row could lose to another row with the same date.
+
+All four were fixed. Checks: 83 automated tests, a repeat import, cross-tenant requests, and a Git history search for member data and keys.

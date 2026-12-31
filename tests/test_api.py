@@ -291,3 +291,9 @@ def test_opted_out_removes_at_once_and_reimport_does_not_undo_it(client):
     upload(client, [member("TEST-01")])
     upload(client, [member("TEST-01", risk_tier=4)], snapshot="2026-12-28")
     assert ids(client) == [] and ids(client, list_name="find_contact") == []
+
+
+def test_a_null_character_is_bad_input_not_an_outage(client):
+    upload(client, [member("TEST-01")])
+    assert log_call(client, "a\x00b", "reached").status_code == 422
+    assert client.post("/v1/members/lookup", json={"member_id": "a\x00b"}, headers=bearer("cm")).status_code == 422

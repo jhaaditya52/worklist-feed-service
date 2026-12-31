@@ -3,7 +3,7 @@ import logging
 import sys
 import time
 from contextlib import asynccontextmanager
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse
@@ -179,8 +179,12 @@ def list_members(care_manager: str, limit: int = 50, offset: int = 0, who=Depend
     return {"total": len(entries), "items": items}
 
 
+# Postgres cannot store a null character, so reject it as bad input.
+MemberId = Annotated[str, Field(min_length=1, max_length=64, pattern=r"^[^\x00]+$")]
+
+
 class Lookup(BaseModel):
-    member_id: str
+    member_id: MemberId
 
 
 @app.post("/v1/members/lookup")
@@ -203,7 +207,7 @@ def lookup(body: Lookup, who=Depends(auth.require("care_manager", "agent"))):
 
 
 class Outcome(BaseModel):
-    member_id: str
+    member_id: MemberId
     outcome: Literal["reached", "voicemail", "no_answer", "wrong_number", "opted_out"]
 
 

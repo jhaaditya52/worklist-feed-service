@@ -3,12 +3,14 @@
 import io
 import json
 import os
+from datetime import datetime, timedelta, timezone
 
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
 from app import auth, main
+from app import worklist as worklist_module
 
 URL = os.environ.get("TEST_DATABASE_URL", "postgresql://localhost/worklist_test")
 
@@ -227,6 +229,7 @@ def test_voicemail_drops_for_1_day_reached_for_7_and_both_are_settings(client, m
                                last_contact_outcome=outcome), member("TEST-02", risk_tier=1)], snapshot=snapshot)
         return ids(client)
 
+    monkeypatch.setattr(worklist_module, "now", lambda: datetime(2026, 12, 29, 18, tzinfo=timezone.utc))
     assert load("voicemail", 27, "2026-12-27") == ["TEST-01", "TEST-02"]  # two days ago: try again
     assert load("no_answer", 28, "2026-12-28") == ["TEST-02", "TEST-01"]
     monkeypatch.setenv("RECENT_DAYS_ATTEMPT", "0")
@@ -236,13 +239,15 @@ def test_voicemail_drops_for_1_day_reached_for_7_and_both_are_settings(client, m
     assert ids(client) == ["TEST-01", "TEST-02"]
 
 
-def test_a_logged_voicemail_comes_back_up_once_today_has_moved_on(client):
+def test_a_logged_voicemail_wears_off_but_gaps_keep_the_snapshot_date(client, monkeypatch):
     upload(client, [member("TEST-01", risk_tier=4), member("TEST-02", risk_tier=1)])
     log_call(client, "TEST-01", "voicemail")
+    ((logged_at,),) = rows("SELECT at FROM outcomes")
+    monkeypatch.setattr(worklist_module, "now", lambda: logged_at)
     assert ids(client) == ["TEST-02", "TEST-01"]
-    with psycopg.connect(URL) as conn:
-        conn.execute("UPDATE tenants SET today = (SELECT max(at)::date + 3 FROM outcomes)")
+    monkeypatch.setattr(worklist_module, "now", lambda: logged_at + timedelta(days=2))
     assert ids(client) == ["TEST-01", "TEST-02"]
+    assert [i["open_gaps"] for i in worklist(client)] == [["GSD"], ["GSD"]]
 
 
 def test_same_member_id_in_two_tenants_stays_separate(client):

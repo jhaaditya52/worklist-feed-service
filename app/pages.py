@@ -14,6 +14,7 @@ a ranked list of who to call about open care gaps. All data is synthetic.</p>
 <li><a href="/status">/status</a>: totals from the last import</li>
 <li><a href="/docs">/docs</a>: try the API in the browser</li>
 </ul>
+<p>Recently contacted members rank last: 7 days after reaching them, 1 day after a voicemail or no answer.</p>
 <h2>Using an API key</h2>
 <p>Member data needs a key. A key belongs to one plan and one role. In <a href="/docs">/docs</a>,
 choose <b>Authorize</b> and paste the key. From a terminal:</p>

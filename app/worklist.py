@@ -2,8 +2,14 @@
 
 import os
 from collections import Counter
+from datetime import datetime, timezone
 
 from app import ingest, rules
+
+
+def now():
+    """The real clock, in one place so tests can fix it."""
+    return datetime.now(timezone.utc)
 
 
 def build(conn, tenant):
@@ -27,6 +33,8 @@ def build(conn, tenant):
     reached_days = int(os.environ.get("RECENT_DAYS_REACHED", "7"))
     attempt_days = int(os.environ.get("RECENT_DAYS_ATTEMPT", "1"))  # voicemail, no answer
 
+    recency_today = rules.recency_day(dates["today"], now())  # gaps and claims keep the snapshot date
+
     entries = []
     for member in members:
         member = rules.apply_calls(member, calls.get(member["member_id"], []))
@@ -36,7 +44,7 @@ def build(conn, tenant):
         list_name, why = rules.classify(member, gaps)
         digits = rules.phone_digits(member["phone"])
         shared = list_name == "call" and numbers[digits] > 1
-        recent = list_name == "call" and rules.recently_contacted(member, dates["today"], reached_days, attempt_days)
+        recent = list_name == "call" and rules.recently_contacted(member, recency_today, reached_days, attempt_days)
         entries.append({"member": member, "gaps": gaps, "list": list_name, "why": why, "recent": recent,
                         "warnings": [rules.SHARED_NUMBER_WARNING] if shared else []})
     # On the call list, anyone contacted recently goes below everyone else.

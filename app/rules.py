@@ -107,6 +107,11 @@ def apply_calls(member, calls):
     return after
 
 
+def recency_day(snapshot_today, now):
+    """Recency only: calls are stamped with the real clock, so count from whichever date is later."""
+    return max(snapshot_today, now.astimezone(timezone.utc).date())
+
+
 def recently_contacted(member, today, reached_days, attempt_days):
     """Reached within reached_days of today, or any contact within attempt_days (or later than today)."""
     def within(when, days):

@@ -1,4 +1,4 @@
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from app import rules
 
@@ -102,3 +102,16 @@ def test_reached_counts_for_7_days_and_an_attempt_for_1():
     for day, expected in ((21, False), (22, True)):
         assert recent(last_contact_at=at(day), last_reached_at=at(day)) is expected
     assert recent() is False
+
+
+def test_with_a_fixed_clock_a_voicemail_wears_off_and_reached_lasts_a_week():
+    called = datetime(2027, 1, 5, 9, 0, tzinfo=timezone.utc)
+
+    def recent(days_later, reached):
+        person = member(last_contact_at=called, last_reached_at=called if reached else None)
+        today = rules.recency_day(TODAY, called + timedelta(days=days_later))
+        return rules.recently_contacted(person, today, 7, 1)
+
+    assert recent(0, reached=False) and not recent(2, reached=False)
+    assert recent(2, reached=True) and not recent(8, reached=True)
+    assert rules.recency_day(TODAY, datetime(2026, 1, 1, tzinfo=timezone.utc)) == TODAY

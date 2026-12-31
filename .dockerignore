@@ -1,0 +1,7 @@
+.git
+.venv
+private
+.env*
+CLAUDE.md
+tests
+**/__pycache__

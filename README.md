@@ -1,0 +1,93 @@
+# Magnolia Bay worklist feed
+
+Loads a health plan's paged member export and recent claims, keeps one record per member, and gives care managers a ranked list of who to call about open GSD and EED care gaps. All data is synthetic.
+
+Live: https://worklist-feed-service-production.up.railway.app
+
+## Try it
+
+Public: `/`, `/healthz`, `/readyz`, `/status` (totals only), `/docs`.
+
+Member data needs an API key. The reviewer keys are in the written answer, not in this repo. In `/docs`, choose **Authorize** and paste a key.
+
+**Please try outcomes with the demo key.** The demo tenant holds four invented members under care manager `Demo CM`. The Magnolia key can also log outcomes, and `opted_out` cannot be undone there or anywhere.
+
+1. `GET /v1/worklist?care_manager=Demo CM`
+2. `POST /v1/outcomes` with header `Idempotency-Key: any-8-or-more-characters` and body `{"member_id": "DEMO-M-001", "outcome": "voicemail"}`
+3. Send it again: `replayed` is true and nothing is recorded twice.
+4. List again: that member now ranks last.
+
+| Endpoint | Role | Does |
+|---|---|---|
+| `POST /v1/imports` | operator | Upload `members` page files and a `claims` file |
+| `GET /v1/members?care_manager=` | care_manager | Everyone assigned, with why anyone is left off |
+| `POST /v1/members/lookup` | care_manager, agent | One member; contact details for care managers only |
+| `GET /v1/worklist?care_manager=&list=` | care_manager, agent | `call` or `find_contact`, ranked |
+| `POST /v1/outcomes` | care_manager | reached, voicemail, no_answer, wrong_number, opted_out |
+
+## Run it
+
+Needs Python 3.12 and Postgres.
+
+```sh
+python3.12 -m venv .venv && . .venv/bin/activate
+pip install -r requirements-dev.txt
+createdb worklist && createdb worklist_test
+python scripts/make_keys.py          # writes private/keys.env (ignored by Git)
+export DATABASE_URL=postgresql://localhost/worklist
+export KEY_HASHES="$(grep '^KEY_HASHES=' private/keys.env | cut -d= -f2-)"
+uvicorn app.main:app
+pytest                               # wipes worklist_test; refuses non-local databases
+```
+
+Docker: `docker build -t worklist .` then run with `DATABASE_URL`, `KEY_HASHES` and `-p 8000:8000`.
+
+Settings: `RECENT_DAYS_REACHED` (7), `RECENT_DAYS_ATTEMPT` (1). Stack: FastAPI, Postgres, Railway. Postgres gives the unique keys and transactions that idempotency rests on.
+
+## How it decides
+
+- **Keys:** a key belongs to one tenant and one role. Callers never name the tenant. Only key hashes are stored.
+- **Idempotency:** rows are keyed by tenant, source, record ID and content hash. An older export never overrides a newer one. An import is one transaction and needs every page.
+- **Gaps:** the export's open gaps, minus claims marked `closes_gap` for that measure in the measure year.
+- **Never listed:** deceased, do not contact, opted out, pending, or a newest row that was rejected.
+- **find_contact:** the number on file got `wrong_number`, or cannot be dialled. A new number returns the member.
+- **Order:** recently contacted last; then more gaps, higher risk tier, longest since contact, member ID.
+- **Privacy:** no member IDs in URLs or logs. Every member view is audited; if the audit fails, no data is returned.
+
+## Assumptions to confirm
+
+- Today is 29 Dec 2026 and the measure year ends 31 Dec 2026. For recency only, the later of 29 Dec and the current date is used, because logged calls carry the real time.
+- Risk tier 4 is the highest. Adding risk tier to the order is our choice.
+- `A1C-LAB` claims do not close GSD: they have no result value and are marked informational.
+- Pending members wait until active.
+
+## Data issues found
+
+| Issue | Handling |
+|---|---|
+| Export dated 23 Dec, snapshot given as 29 Dec | Use 29 Dec as today |
+| 11 do-not-contact, 2 of them with `phone: true` | Never listed |
+| 3 deceased, 2 pending | Never listed |
+| 4 unusable phones (truncated, blank, N/A, 7 digits) | find_contact |
+| 20 last outcomes are wrong_number | find_contact |
+| 27 numbers shared by 66 members | Warning to confirm identity; never says who else |
+| Two members with the same name and birth year, different IDs | Not merged |
+| `open_gaps` order varies | Normalised |
+| 6 care managers in the export, brief says 26 | Served as given |
+| No tenant, Medicaid ID, claim ID, reversal status, lab or contact-log file | See cut list |
+
+## Cut list
+
+- Matching one person across different IDs: no Medicaid ID or full birth date to do it safely. Possible duplicates are not flagged.
+- Reversals and a lab feed: not in the data.
+- Queue, staging and precomputed lists: see [ARCHITECTURE.md](ARCHITECTURE.md).
+- Members missing from a newer export are kept, not removed.
+- A rejected row without a member ID cannot hold anyone back.
+- Metrics, dead-letter replay and a merge audit trail. Rejected rows are kept in a quarantine table.
+- Per-care-manager access limits: any care manager key sees its whole tenant.
+- The shared-number warning appears on 45 of 77 calls, so it may be ignored.
+- No way to undo a mistaken opt-out.
+
+## AI usage
+
+I used one Claude chat to plan and review, and Claude Code to write the code, tests, Dockerfile and first drafts of these documents, and to set up Railway. Claude proposed designs and found several issues, including shared phone numbers. I approved or changed the rules: pending members, wrong numbers, lab claims, ranking, and recency (different windows for voicemail and reached). The recency clock bug was caught in review and fixed. Checks: automated tests, the supplied files run locally and live, a repeat import, and cross-tenant requests.

@@ -4,18 +4,21 @@ Loads a health plan's paged member export and recent claims, keeps one record pe
 
 Live: https://worklist-feed-service-production.up.railway.app
 
-## Try it
+## For reviewers: how to try it
 
-Public: `/`, `/healthz`, `/readyz`, `/status` (totals only), `/docs`.
+Public pages need no key: `/`, `/healthz`, `/readyz`, `/status` (totals only), `/docs`.
 
-Member data needs an API key. The reviewer keys are in the written answer, not in this repo. In `/docs`, choose **Authorize** and paste a key.
+Member data needs an API key. **The two keys are in the submission, not in this repo.** The demo key opens four invented members (care manager `Demo CM`). The other opens the Magnolia Bay test data.
 
-**Please try outcomes with the demo key.** The demo tenant holds four invented members under care manager `Demo CM`. The Magnolia key can also log outcomes, and `opted_out` cannot be undone there or anywhere.
+1. Open [/docs](https://worklist-feed-service-production.up.railway.app/docs).
+2. Click **Authorize** (top right), paste the **demo key** only (no `Bearer`), click **Authorize**, then **Close**.
+3. **See the call list:** open `GET /v1/worklist`, click **Try it out**, type `Demo CM` in `care_manager`, click **Execute**.
+4. **Log a call:** open `POST /v1/outcomes`, click **Try it out**. In `idempotency-key` type any 8 or more characters, for example your initials and the time. Use this body, with the first `member_id` from step 3, then **Execute**:
+   `{"member_id": "DEMO-M-001", "outcome": "voicemail"}`
+5. **Send it again** unchanged: the reply says `"replayed": true`, and the call is recorded once.
+6. **List again** (step 3): that member is now last.
 
-1. `GET /v1/worklist?care_manager=Demo CM`
-2. `POST /v1/outcomes` with header `Idempotency-Key: any-8-or-more-characters` and body `{"member_id": "DEMO-M-001", "outcome": "voicemail"}`
-3. Send it again: `replayed` is true and nothing is recorded twice.
-4. List again: that member now ranks last.
+Please use the demo key for outcomes. `opted_out` cannot be undone.
 
 | Endpoint | Role | Does |
 |---|---|---|

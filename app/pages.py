@@ -22,6 +22,7 @@ choose <b>Authorize</b> and paste the key. From a terminal:</p>
   -G --data-urlencode "care_manager=NAME" BASE_URL/v1/worklist</pre>
 <p>To look up one member, POST <code>{"member_id": "..."}</code> to <code>/v1/members/lookup</code>,
 so the ID never appears in a URL.
+<code>GET /v1/todays-20?care_manager=NAME</code> gives the 20 to call first today.
 <code>GET /v1/members?care_manager=NAME</code> lists a care manager's members. Log a call by POSTing
 <code>{"member_id": "...", "outcome": "reached"}</code> to <code>/v1/outcomes</code> with an
 <code>Idempotency-Key</code> header; repeating it records the call once. Outcomes: reached, voicemail,

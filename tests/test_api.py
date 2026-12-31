@@ -358,3 +358,37 @@ def test_app_still_starts_when_the_database_is_down(monkeypatch):
     with TestClient(main.app) as down:
         assert down.get("/healthz").status_code == 200
         assert down.get("/status").status_code == 503
+
+
+def top(client, key="cm", **params):
+    return client.get("/v1/todays-20", params={"care_manager": "CM One"} | params, headers=bearer(key))
+
+
+def test_todays_20_takes_the_first_20_with_the_same_exclusions(client):
+    people = [member(f"TEST-{n:02d}", risk_tier=1 + n % 4) for n in range(1, 26)]
+    people += [member("TEST-30", risk_tier=4, contact_prefs={"do_not_contact": True, "phone": True}),
+               member("TEST-31", risk_tier=4, enrollment_status="deceased"),
+               member("TEST-32", risk_tier=4, last_contact_outcome="wrong_number"),
+               member("TEST-33", risk_tier=4), member("TEST-34", care_manager="CM Two")]
+    upload(client, people, [claim("TEST-33")])
+    before = worklist(client)
+
+    body = top(client).json()
+    assert [i["member_id"] for i in body["items"]] == [i["member_id"] for i in before][:20]
+    assert len(body["items"]) == 20 and body["days_left_in_measure_year"] == 2
+    assert not {"TEST-30", "TEST-31", "TEST-32", "TEST-33", "TEST-34"} & {i["member_id"] for i in body["items"]}
+    assert all(i["deadline_boost"] == 1000 for i in body["items"])
+    assert worklist(client) == before
+    assert rows("SELECT count(*) FROM audit_log WHERE action = 'todays_20'") == [(20,)]
+
+
+def test_todays_20_preview_date_roles_and_tenants(client):
+    upload(client, [member("TEST-01", open_gaps=["GSD", "EED"])])
+    assert top(client).json()["items"][0]["deadline_boost"] == 2000
+    later = top(client, as_of="2027-01-05").json()
+    assert (later["days_left_in_measure_year"], later["items"][0]["deadline_boost"]) == (-5, 0)
+    assert top(client, as_of="2026-12-28").status_code == 422
+    assert top(client, as_of="soon").status_code == 422
+    assert top(client, key="agent").status_code == 200
+    assert top(client, key="op").status_code == 403
+    assert top(client, key="other").json()["items"] == []

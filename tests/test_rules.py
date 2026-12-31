@@ -1,5 +1,7 @@
 from datetime import date, datetime, timedelta, timezone
 
+import pytest
+
 from app import rules
 
 TODAY, YEAR_END = date(2026, 12, 29), date(2026, 12, 31)
@@ -115,3 +117,12 @@ def test_with_a_fixed_clock_a_voicemail_wears_off_and_reached_lasts_a_week():
     assert recent(0, reached=False) and not recent(2, reached=False)
     assert recent(2, reached=True) and not recent(8, reached=True)
     assert rules.recency_day(TODAY, datetime(2026, 1, 1, tzinfo=timezone.utc)) == TODAY
+
+
+@pytest.mark.parametrize("days_left, boost", [(29, 2000), (30, 0), (31, 0), (0, 2000), (-1, 0)])
+def test_boost_applies_only_when_fewer_than_30_days_remain(days_left, boost):
+    assert rules.deadline_boost(2, YEAR_END - timedelta(days=days_left), YEAR_END) == boost
+
+
+def test_score_keeps_gaps_ahead_of_any_risk_tier():
+    assert rules.priority_score(member(risk_tier=0), ["GSD", "EED"]) > rules.priority_score(member(risk_tier=100), ["GSD"])

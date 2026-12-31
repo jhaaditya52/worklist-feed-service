@@ -148,6 +148,22 @@ def classify(member, gaps):
     return "call", "call"
 
 
+# A gap outweighs any risk tier (0 to 100), so the score ranks in the same order as sort_key.
+GAP_WEIGHT = 1000
+BOOST_PER_GAP = 1000
+BOOST_WINDOW_DAYS = 30
+
+
+def deadline_boost(gap_count, as_of, year_end):
+    """Extra score for each open gap when fewer than 30 days of the measure year remain."""
+    days_left = (year_end - as_of).days
+    return BOOST_PER_GAP * gap_count if 0 <= days_left < BOOST_WINDOW_DAYS else 0
+
+
+def priority_score(member, gaps):
+    return GAP_WEIGHT * len(gaps) + member["risk_tier"]
+
+
 def sort_key(member, gaps):
     """More gaps, higher risk tier, longest since contact (never first), then member ID."""
     last = member["last_contact_at"]

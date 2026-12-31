@@ -12,8 +12,11 @@ def now():
     return datetime.now(timezone.utc)
 
 
-def build(conn, tenant):
-    """Every member of this tenant with their gaps, list, reason and warnings, in rank order."""
+def build(conn, tenant, as_of=None):
+    """Every member of this tenant with their gaps, list, reason and warnings, in rank order.
+
+    as_of previews the deadline boost and recency for a later date. Gaps and claims do not move.
+    """
     dates = conn.execute("SELECT today, measure_year_end FROM tenants WHERE tenant_id = %s", (tenant,)).fetchone()
     members = conn.execute("SELECT * FROM golden_members WHERE tenant_id = %s", (tenant,)).fetchall()
     claims = {}
@@ -33,7 +36,8 @@ def build(conn, tenant):
     reached_days = int(os.environ.get("RECENT_DAYS_REACHED", "7"))
     attempt_days = int(os.environ.get("RECENT_DAYS_ATTEMPT", "1"))  # voicemail, no answer
 
-    recency_today = rules.recency_day(dates["today"], now())  # gaps and claims keep the snapshot date
+    as_of = as_of or dates["today"]
+    recency_today = rules.recency_day(as_of, now())  # gaps and claims keep the snapshot date
 
     entries = []
     for member in members:
@@ -46,7 +50,18 @@ def build(conn, tenant):
         shared = list_name == "call" and numbers[digits] > 1
         recent = list_name == "call" and rules.recently_contacted(member, recency_today, reached_days, attempt_days)
         entries.append({"member": member, "gaps": gaps, "list": list_name, "why": why, "recent": recent,
-                        "warnings": [rules.SHARED_NUMBER_WARNING] if shared else []})
+                        "warnings": [rules.SHARED_NUMBER_WARNING] if shared else [],
+                        "boost": rules.deadline_boost(len(gaps), as_of, dates["measure_year_end"])})
     # On the call list, anyone contacted recently goes below everyone else.
     entries.sort(key=lambda e: (e["recent"], rules.sort_key(e["member"], e["gaps"])))
     return entries
+
+
+def todays(entries, care_manager, size=20):
+    """The first `size` to call: recently contacted last, then score plus boost, then the usual tie-breaks."""
+    def key(e):
+        score = rules.priority_score(e["member"], e["gaps"]) + e["boost"]
+        return (e["recent"], -score, rules.sort_key(e["member"], e["gaps"]))
+
+    callable_now = [e for e in entries if e["list"] == "call" and e["member"]["care_manager"] == care_manager]
+    return sorted(callable_now, key=key)[:size]

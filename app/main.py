@@ -3,6 +3,7 @@ import logging
 import sys
 import time
 from contextlib import asynccontextmanager
+from datetime import date
 from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, UploadFile
@@ -178,6 +179,27 @@ def rules_reason(entry):
     if entry["recent"]:
         text += "; contacted recently, so ranked last"
     return f"{text}; {entry['why'].replace('_', ' ')}" if entry["list"] == "find_contact" else text
+
+
+@app.get("/v1/todays-20")
+def todays_20(care_manager: str, as_of: date | None = None,
+              who=Depends(auth.require("care_manager", "agent"))):
+    """One care manager's 20 to call first. as_of previews a later date."""
+    with db.connect() as conn:
+        dates = conn.execute("SELECT today, measure_year_end FROM tenants WHERE tenant_id = %s",
+                             (who["tenant_id"],)).fetchone()
+        day = as_of or dates["today"]
+        if day < dates["today"]:
+            raise HTTPException(422, "as_of cannot be before the snapshot date")
+        chosen = worklist.todays(worklist.build(conn, who["tenant_id"], day), care_manager)
+        items = []
+        for rank, e in enumerate(chosen, start=1):
+            score = rules.priority_score(e["member"], e["gaps"])
+            items.append({"rank": rank, "member_id": e["member"]["member_id"], "open_gaps": e["gaps"],
+                          "risk_tier": e["member"]["risk_tier"], "score": score + e["boost"],
+                          "deadline_boost": e["boost"], "reason": rules_reason(e), "warnings": e["warnings"]})
+        audit(conn, who, "todays_20", [i["member_id"] for i in items])
+    return {"as_of": day, "days_left_in_measure_year": (dates["measure_year_end"] - day).days, "items": items}
 
 
 @app.get("/v1/members")

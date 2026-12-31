@@ -26,6 +26,7 @@ Please use the demo key for outcomes. `opted_out` cannot be undone.
 | `GET /v1/members?care_manager=` | care_manager | Everyone assigned, with why anyone is left off |
 | `POST /v1/members/lookup` | care_manager, agent | One member; contact details for care managers only |
 | `GET /v1/worklist?care_manager=&list=` | care_manager, agent | `call` or `find_contact`, ranked |
+| `GET /v1/todays-20?care_manager=&as_of=` | care_manager, agent | The 20 to call first, with the deadline boost |
 | `POST /v1/outcomes` | care_manager | reached, voicemail, no_answer, wrong_number, opted_out |
 
 ## Run it
@@ -81,6 +82,12 @@ GitHub Actions runs the tests and builds the Docker image on every push.
 - **find_contact:** the number on file got `wrong_number`, or cannot be dialled. A new number returns the member.
 - **Order:** recently contacted last; then more gaps, higher risk tier, longest since contact, member ID.
 - **Privacy:** no member IDs in URLs or logs. Every member view is audited; if the audit fails, no data is returned.
+
+## Today's 20
+
+Twenty per care manager, from the call list only, with the same exclusions and claim closure. Score is 1000 per open gap plus risk tier. When fewer than 30 days remain in the measure year (ends 31 Dec 2026, confirmed by Tomas), each open gap adds 1000 more. Recently contacted members still rank last.
+
+Because gaps already outrank risk tier, the boost raises scores but does not change today's order. `as_of` previews the boost and recency for a later date; gaps and claims stay at the snapshot date. To roll back, revert the commit: there is no database change.
 
 ## Assumptions to confirm
 
